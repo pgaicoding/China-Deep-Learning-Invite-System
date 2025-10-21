@@ -1,0 +1,204 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// 应用注册表
+model Application {
+  id           String   @id @db.VarChar(50)
+  name         String   @db.VarChar(100)
+  price        Decimal  @db.Decimal(10, 2)
+  validDays    Int      @default(30) @map("valid_days")
+  maxDevices   Int      @default(2) @map("max_devices")
+  status       ApplicationStatus @default(ACTIVE)
+  metadata     Json?
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  // 关联关系
+  inviteCodes  InviteCode[]
+
+  @@map("applications")
+}
+
+// 邀请码主表
+model InviteCode {
+  code         String    @id @db.VarChar(32)
+  appId        String    @map("app_id") @db.VarChar(50)
+  orderId      String?   @map("order_id") @db.VarChar(100)
+  platform     Platform  @default(XIAOHONGSHU)
+  status       InviteCodeStatus @default(ACTIVE)
+  maxDevices   Int       @default(2) @map("max_devices")
+  validUntil   DateTime  @map("valid_until")
+  batchId      String?   @map("batch_id") @db.VarChar(50)
+  metadata     Json?
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  // 关联关系
+  application      Application @relation(fields: [appId], references: [id])
+  deviceBindings   DeviceBinding[]
+  usageLogs        UsageLog[]
+
+  @@index([appId, status])
+  @@index([validUntil])
+  @@index([platform, orderId])
+  @@index([batchId])
+  @@map("invite_codes")
+}
+
+// 设备绑定表
+model DeviceBinding {
+  id                 BigInt    @id @default(autoincrement())
+  inviteCode         String    @map("invite_code") @db.VarChar(32)
+  deviceFingerprint  String    @map("device_fingerprint") @db.VarChar(64)
+  deviceInfo         Json?     @map("device_info")
+  firstAccessAt      DateTime  @default(now()) @map("first_access_at")
+  lastAccessAt       DateTime  @default(now()) @map("last_access_at")
+  accessCount        Int       @default(1) @map("access_count")
+  ipAddress          String?   @map("ip_address") @db.VarChar(45)
+  userAgent          String?   @map("user_agent") @db.Text
+
+  // 关联关系
+  inviteCodeRel      InviteCode @relation(fields: [inviteCode], references: [code], onDelete: Cascade)
+
+  @@unique([inviteCode, deviceFingerprint], map: "uk_code_device")
+  @@index([inviteCode])
+  @@index([deviceFingerprint])
+  @@index([lastAccessAt])
+  @@map("device_bindings")
+}
+
+// 使用日志表
+model UsageLog {
+  id                 BigInt    @id @default(autoincrement())
+  inviteCode         String    @map("invite_code") @db.VarChar(32)
+  deviceFingerprint  String    @map("device_fingerprint") @db.VarChar(64)
+  action             LogAction
+  ipAddress          String?   @map("ip_address") @db.VarChar(45)
+  userAgent          String?   @map("user_agent") @db.Text
+  requestData        Json?     @map("request_data")
+  responseData       Json?     @map("response_data")
+  processingTimeMs   Int?      @map("processing_time_ms")
+  createdAt          DateTime  @default(now()) @map("created_at")
+
+  // 关联关系
+  inviteCodeRel      InviteCode @relation(fields: [inviteCode], references: [code], onDelete: Cascade)
+
+  @@index([inviteCode, action])
+  @@index([deviceFingerprint, action, createdAt])
+  @@index([createdAt])
+  @@map("usage_logs")
+}
+
+// 统计缓存表 (性能优化)
+model StatisticsCache {
+  id             String      @id @db.VarChar(100)
+  appId          String?     @map("app_id") @db.VarChar(50)
+  metricType     MetricType  @map("metric_type")
+  metricDate     DateTime    @map("metric_date") @db.Date
+  metricValue    Decimal     @map("metric_value") @db.Decimal(15, 2)
+  additionalData Json?       @map("additional_data")
+  createdAt      DateTime    @default(now()) @map("created_at")
+  updatedAt      DateTime    @updatedAt @map("updated_at")
+
+  @@index([appId, metricType, metricDate])
+  @@map("statistics_cache")
+}
+
+// 批次信息表
+model InviteBatch {
+  id           String    @id @db.VarChar(50)
+  name         String?   @db.VarChar(100)
+  appId        String    @map("app_id") @db.VarChar(50)
+  totalCount   Int       @map("total_count")
+  usedCount    Int       @default(0) @map("used_count")
+  validDays    Int       @map("valid_days")
+  maxDevices   Int       @map("max_devices")
+  metadata     Json?
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  @@index([appId])
+  @@index([createdAt])
+  @@map("invite_batches")
+}
+
+// 解绑申请表
+model UnbindRequest {
+  id                String           @id @default(uuid()) @db.VarChar(36)
+  inviteCode        String           @map("invite_code") @db.VarChar(32)
+  deviceFingerprint String           @map("device_fingerprint") @db.VarChar(64)
+  reason            String           @db.Text
+  contactInfo       String?          @map("contact_info") @db.VarChar(255)
+  status            UnbindStatus     @default(PENDING)
+  adminNotes        String?          @map("admin_notes") @db.Text
+  processedAt       DateTime?        @map("processed_at")
+  processedBy       String?          @map("processed_by") @db.VarChar(50)
+  createdAt         DateTime         @default(now()) @map("created_at")
+  updatedAt         DateTime         @updatedAt @map("updated_at")
+
+  @@index([inviteCode])
+  @@index([status])
+  @@index([createdAt])
+  @@map("unbind_requests")
+}
+
+// 枚举定义
+enum ApplicationStatus {
+  ACTIVE
+  DISABLED
+
+  @@map("application_status")
+}
+
+enum InviteCodeStatus {
+  ACTIVE
+  EXPIRED
+  DISABLED
+
+  @@map("invite_code_status")
+}
+
+enum Platform {
+  XIAOHONGSHU
+  WECHAT
+  DOUYIN
+  DIRECT
+
+  @@map("platform")
+}
+
+enum LogAction {
+  VALIDATE
+  ACCESS
+  COMPLETE
+  ERROR
+
+  @@map("log_action")
+}
+
+enum MetricType {
+  DAILY_USAGE
+  DEVICE_COUNT
+  REVENUE
+  CONVERSION
+
+  @@map("metric_type")
+}
+
+enum UnbindStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  PROCESSED
+
+  @@map("unbind_status")
+}
